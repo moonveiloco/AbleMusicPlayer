@@ -54,6 +54,8 @@ The core communication mechanism. `MusicService` is a foreground service managin
 | `ViewMode` | Global list/grid preference + grid column count; `layoutManagerFor()` is the single source for layout managers |
 | `LastFmClient` | Last.fm API client for discovery: similar tracks/artists, artwork resolution, rate limiting |
 | `TrackResolver` | Resolves a Last.fm `TrackSuggestion` to a playable `Song` via YouTube Music |
+| `SongActionMenu` | Spotify-style "⋮" overflow menu of a song row (`sheet_song_menu.xml`): add to playlist, add to queue, go to album, go to artist, similar tracks — shared by every song-row list (Home, Up-Next sheet, LibraryDetail, LocalPlaylist, AlbumPlaylist, YT/YTM search rows), loading via `SpinnerOverlay`. "Go to album": `LibraryDetail` filtered by `Shared.metaKey(album)` when the song carries a real album tag, else keyless Deezer resolution (`DeezerClient.albumForTrack` → `AlbumSheet` tracklist, list or grid per the global ViewMode with the inline toggle) |
+| `PlaylistPickerSheet` / `SimilarTracksSheet` / `DiscographySheet` / `AlbumSheet` / `SuggestionActions` | Shared song-action flows extracted from the Player: add-to-playlist picker (`PlaylistPickerAdapter`), similar-tracks sheet (keyless entry for the row menu; Player keeps its own key gate + spinner), artist discography sheet (Last.fm cascade with keyless YTM fallback `ytDiscography`, also reused by the Search drill-down), Deezer album tracklist sheet, and the suggestion action menu (play now / add to queue / download) |
 | `CatalogSearch` | Two-tier cascade behind the Discover search mode: track gate (title + artist-name rules on normalized keys) and artist tier (homonym-safe), returning the catalog matches that gate the YouTube rows below |
 | `Discover` (fragment) | Tab 5. Playlist-based discovery (Last.fm similar tracks aggregated across seeds) |
 | `DiscoverResultAdapter` | Renders discovery suggestions in list or grid rows (used by Search chips, Discover tab, Player sheet) |
@@ -108,6 +110,45 @@ files):
   Search's drill-down (`artistTopAlbums` → `albumTracks` → leftover
   `artistTopTracks` as singles, albums sorted newest-first). Artist rows in
   the similar-tracks sheet behave the same.
+
+## Song row overflow menu (3-dot)
+
+Every song-row list (Home, the Player's Up-Next sheet, LibraryDetail,
+LocalPlaylist, AlbumPlaylist, YT/YTM search rows) carries a "⋮" button on
+the right of the row (`row_more`, `ic_more_vert`, default **gone** in the
+row layouts; only the song adapters show it — suggestion rows
+(`DiscoverResultAdapter`/`DiscographyAdapter`) and YTM *playlist* rows keep
+it hidden, and grid cells have none). It opens `SongActionMenu`
+(`sheet_song_menu.xml` — Spotify-style icon rows) with:
+
+- **Add to playlist** → `PlaylistPickerSheet` (the Player's save sheet,
+  reused for any Song).
+- **Add to queue** → `MusicService.addToPlayQueue` (end of the user queue);
+  toast `disc_added_to_queue`, `disc_play_first` when the service is down.
+- **Go to album** → `LibraryDetail` filtered by `Shared.metaKey(album)`
+  (same rule as Library's ALBUMS grouping, list built on IO) when the song
+  has a real album tag; otherwise keyless Deezer resolution
+  (`DeezerClient.albumForTrack` → `AlbumSheet` tracklist sheet — list or
+  grid per the global ViewMode, inline toggle — taps →
+  `SuggestionActions`). No album anywhere → toast `album_not_found`.
+- **Go to artist** → `DiscographySheet.show` (hidden when the artist is
+  blank; Last.fm cascade with keyless YTM fallback, no key prompt).
+- **Similar tracks** → `SimilarTracksSheet.show` (keyless, same cascade the
+  radio uses).
+
+The artist / album / similar-tracks flows run under a `SpinnerOverlay`
+(full-screen accent-tinted spinner over a light scrim, touch-blocking)
+while the data is fetched.
+
+The menu never blocks row taps/swipes (the button is a clickable child;
+Home's SwipeController and the Up-Next long-press panel are unchanged).
+The shared flows were extracted from `Player.kt` (private → utils objects)
+with Player delegating: `showAddToPlaylistSheet`, `showTrackActionMenu`,
+`resolveSuggestion`, `enqueueDownload`, `showDiscographySheet`,
+`showSimilarSheet(discovery, artistName)`; Search's keyless
+`ytDiscography`/`playlistTracks` moved into `DiscographySheet`. New strings
+(`menu_*`, `album_not_found`) ship in values + values-it like the other
+discovery strings.
 
 ## Playback Pipeline (progressive streaming)
 

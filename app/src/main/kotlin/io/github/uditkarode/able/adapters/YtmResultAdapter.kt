@@ -33,6 +33,7 @@ import io.github.uditkarode.able.R
 import io.github.uditkarode.able.activities.AlbumPlaylist
 import io.github.uditkarode.able.fragments.Search
 import io.github.uditkarode.able.model.song.Song
+import io.github.uditkarode.able.utils.SongActionMenu
 import io.github.uditkarode.able.utils.Shared
 import io.github.uditkarode.able.utils.ViewMode
 import java.lang.ref.WeakReference
@@ -74,6 +75,13 @@ class YtmResultAdapter(
         holder.songUploader.typeface =
             Typeface.createFromAsset(holder.songName.context.assets, "fonts/inter.otf")
 
+        // Playlist rows have no per-song overflow menu.
+        val isSong = !current.youtubeLink.contains("youtube.com/playlist")
+        holder.rowMore?.visibility = if (isSong) View.VISIBLE else View.GONE
+        if (isSong) holder.rowMore?.setOnClickListener {
+            SongActionMenu.show(holder.itemView.context, current)
+        }
+
         holder.itemView.setOnClickListener {
             if (current.youtubeLink.contains("youtube.com/playlist")) {
                 holder.itemView.context.run {
@@ -93,5 +101,6 @@ class YtmResultAdapter(
         val songName = itemView.findViewById<TextView>(R.id.vid_song)!!
         val songUploader = itemView.findViewById<TextView>(R.id.vid_uploader)!!
         val songAlbumArt = itemView.findViewById<ImageView>(R.id.vid_albart)!!
+        val rowMore: ImageView? = itemView.findViewById(R.id.row_more)
     }
 }

@@ -49,6 +49,7 @@ import io.github.uditkarode.able.model.song.SongSource
 import io.github.uditkarode.able.model.song.SongState
 import io.github.uditkarode.able.services.MusicService
 import io.github.uditkarode.able.utils.Constants
+import io.github.uditkarode.able.utils.SongActionMenu
 import io.github.uditkarode.able.utils.Shared
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -181,6 +182,11 @@ class SongAdapter(
         val current = songList[songPos]
         holder.songName.text = current.name
         holder.artistName.text = current.artist
+        holder.rowMore?.let { more ->
+            // Placeholder rows aren't playable yet: no overflow menu.
+            more.visibility = if (current.placeholder) View.GONE else View.VISIBLE
+            more.setOnClickListener { SongActionMenu.show(holder.itemView.context, current) }
+        }
         if (showArt) {
             holder.albumArt.run {
                 if (this != null) {
@@ -383,6 +389,7 @@ class SongAdapter(
         val buttonsPanel = itemView.findViewById<LinearLayout>(R.id.buttonsPanel)!!
         val addToPlaylist = itemView.findViewById<MaterialButton>(R.id.add_to_playlist)!!
         val deleteFromDisk = itemView.findViewById<MaterialButton>(R.id.delete_from_disk)!!
+        val rowMore: ImageView? = itemView.findViewById(R.id.row_more)
         var albumArt: ImageView? = if (showArt) itemView.findViewById(R.id.song_art) else null
 
         fun getContext(): Context = itemView.context

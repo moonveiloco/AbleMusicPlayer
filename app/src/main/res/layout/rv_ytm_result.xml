@@ -34,6 +34,7 @@
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
         android:layout_toEndOf="@+id/vid_albart_frame"
+        android:layout_toStartOf="@+id/row_more"
         android:layout_centerVertical="true"
         android:layout_marginStart="10dp"
         android:orientation="vertical">
@@ -61,5 +62,17 @@
             android:textSize="13sp" />
 
     </LinearLayout>
+
+    <ImageView
+        android:id="@+id/row_more"
+        android:layout_width="40dp"
+        android:layout_height="40dp"
+        android:layout_alignParentEnd="true"
+        android:layout_centerVertical="true"
+        android:background="?android:attr/selectableItemBackgroundBorderless"
+        android:contentDescription="@string/menu_more"
+        android:scaleType="center"
+        android:src="@drawable/ic_more_vert"
+        android:visibility="gone" />
 
 </RelativeLayout>

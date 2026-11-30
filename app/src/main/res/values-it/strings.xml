@@ -91,6 +91,15 @@ o tramite l\'indirizzo UPI %2$s</string>
     <string name="deseg_gd">Designer Grafico</string>
     <string name="deseg_pm">Product Manager</string>
 
+    <!-- Menù dei 3 puntini sulla riga del brano -->
+    <string name="menu_more">Altre opzioni</string>
+    <string name="menu_add_to_playlist">Aggiungi alla playlist</string>
+    <string name="menu_add_to_queue">Aggiungi in coda</string>
+    <string name="menu_go_to_album">Vai all\'album</string>
+    <string name="menu_go_to_artist">Vai all\'artista</string>
+    <string name="menu_similar_tracks">Brani simili</string>
+    <string name="album_not_found">Impossibile trovare questo album</string>
+
     <!-- Log sviluppatore -->
     <string name="devlog_category">Sviluppatore</string>
     <string name="pref_dev_logs">Log sviluppatore</string>

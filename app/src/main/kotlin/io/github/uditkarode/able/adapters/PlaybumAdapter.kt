@@ -31,6 +31,7 @@ import com.bumptech.glide.signature.ObjectKey
 import io.github.uditkarode.able.R
 import io.github.uditkarode.able.activities.AlbumPlaylist
 import io.github.uditkarode.able.model.song.Song
+import io.github.uditkarode.able.utils.SongActionMenu
 import io.github.uditkarode.able.utils.ViewMode
 import java.lang.ref.WeakReference
 
@@ -57,6 +58,10 @@ class PlaybumAdapter(
         val current = songList[position]
         holder.songName.text = current.name
         holder.songUploader.text = "$mode • " + current.artist
+        holder.rowMore?.visibility = View.VISIBLE
+        holder.rowMore?.setOnClickListener {
+            SongActionMenu.show(holder.itemView.context, current)
+        }
 
         holder.songAlbumArt.run {
             Glide.with(context)
@@ -80,5 +85,6 @@ class PlaybumAdapter(
         val songName = itemView.findViewById<TextView>(R.id.vid_song)!!
         val songUploader = itemView.findViewById<TextView>(R.id.vid_uploader)!!
         val songAlbumArt = itemView.findViewById<ImageView>(R.id.vid_albart)!!
+        val rowMore: ImageView? = itemView.findViewById(R.id.row_more)
     }
 }

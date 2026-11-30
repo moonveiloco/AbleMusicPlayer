@@ -20,9 +20,10 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:orientation="horizontal"
+            android:paddingStart="20dp"
+            android:paddingEnd="56dp"
             android:paddingTop="20dp"
-            android:paddingBottom="6dp"
-            android:paddingHorizontal="20dp">
+            android:paddingBottom="6dp">
 
             <TextView
                 android:id="@+id/title_txt"
@@ -49,9 +50,10 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:orientation="horizontal"
+            android:paddingStart="20dp"
+            android:paddingEnd="56dp"
             android:paddingBottom="20dp"
-            android:paddingTop="6dp"
-            android:paddingHorizontal="20dp">
+            android:paddingTop="6dp">
 
             <TextView
                 android:id="@+id/uploader_txt"
@@ -75,4 +77,17 @@
         </LinearLayout>
 
     </LinearLayout>
+
+    <ImageView
+        android:id="@+id/row_more"
+        android:layout_width="40dp"
+        android:layout_height="40dp"
+        android:layout_gravity="end|center_vertical"
+        android:layout_marginEnd="6dp"
+        android:background="?android:attr/selectableItemBackgroundBorderless"
+        android:contentDescription="@string/menu_more"
+        android:scaleType="center"
+        android:src="@drawable/ic_more_vert"
+        android:visibility="gone" />
+
 </com.google.android.material.card.MaterialCardView>
