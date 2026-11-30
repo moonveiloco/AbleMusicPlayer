@@ -42,6 +42,7 @@ import com.afollestad.materialdialogs.list.listItems
 import io.github.uditkarode.able.R
 import io.github.uditkarode.able.adapters.DiscographyAdapter
 import io.github.uditkarode.able.adapters.DiscoverResultAdapter
+import io.github.uditkarode.able.adapters.SearchHistoryAdapter
 import io.github.uditkarode.able.adapters.YtResultAdapter
 import io.github.uditkarode.able.adapters.YtmResultAdapter
 import io.github.uditkarode.able.databinding.SearchBinding
@@ -58,6 +59,7 @@ import io.github.uditkarode.able.utils.LastFmClient
 import io.github.uditkarode.able.utils.LastFmKeyPrompt
 import io.github.uditkarode.able.utils.Shared
 import io.github.uditkarode.able.utils.normKey
+import io.github.uditkarode.able.utils.SearchHistory
 import io.github.uditkarode.able.utils.SwipeController
 import io.github.uditkarode.able.utils.TrackResolver
 import io.github.uditkarode.able.utils.ViewMode
@@ -112,6 +114,9 @@ class Search : Fragment(), CoroutineScope {
 
     /** Active swipe controller for YT/YTM results; detached for discovery lists. */
     private var searchItemTouchHelper: ItemTouchHelper? = null
+
+    /** The recent-searches history is currently on screen (search bar focused). */
+    private var historyShowing = false
 
     /** True while the artist discography drill-down is on screen. */
     private var inDrillDown = false
@@ -555,6 +560,9 @@ class Search : Fragment(), CoroutineScope {
         searchBar.setOnEditorActionListener { _, actionId, _ ->
             if (actionId == 6) {
                 if (Shared.isInternetConnected(requireContext())) {
+                    // A fresh search takes over: leave the history view (the
+                    // bar keeps its focus, the results replace the list).
+                    exitHistory()
                     _binding!!.loadingView.progress = 0.3080229f
                     _binding!!.loadingView.playAnimation()
 
@@ -564,6 +572,9 @@ class Search : Fragment(), CoroutineScope {
                     }
                     val text = searchBar.text
                     lastQuery = text.toString()
+                    // Recorded verbatim (the !/? prefixes included) so
+                    // re-running a history entry repeats the same search.
+                    if (text.isNotBlank()) SearchHistory.record(requireContext(), text.toString())
                     if (_binding!!.loadingView.visibility == View.GONE) {
                         _binding!!.loadingView.alpha = 0f
                         _binding!!.loadingView.visibility = View.VISIBLE
@@ -746,6 +757,69 @@ class Search : Fragment(), CoroutineScope {
             }
             false
         }
+
+        // Tapping the search field surfaces the recent-queries history
+        // (per-row x to forget one); leaving the field restores whatever
+        // was on screen before (chip suggestions or the last result list).
+        searchBar.setOnFocusChangeListener { _, hasFocus ->
+            if (hasFocus) showHistory() else exitHistory()
+        }
+    }
+
+    /**
+     * Recent-queries history: shown when the search bar takes focus, in
+     * place of the idle content (chip suggestions or the last result list,
+     * both rebuildable from the companion arrays). Nothing happens when
+     * nothing was ever searched.
+     */
+    private fun showHistory() {
+        val rv = _binding?.searchRv ?: return
+        val queries = SearchHistory.all(requireContext())
+        if (queries.isEmpty() || historyShowing) return
+        historyShowing = true
+        _binding?.searchChips?.visibility = View.GONE
+        searchItemTouchHelper?.attachToRecyclerView(null)
+        rv.adapter = SearchHistoryAdapter(
+            queries.toMutableList(),
+            onRowClick = ::runQuery,
+            onRemove = { query ->
+                SearchHistory.remove(requireContext(), query)
+                // Last entry gone → the idle content comes back.
+                if (SearchHistory.all(requireContext()).isEmpty()) exitHistory()
+            }
+        )
+        rv.layoutManager = LinearLayoutManager(requireContext())
+        rv.alpha = 0f
+        rv.visibility = View.VISIBLE
+        rv.animate().alpha(1f).duration = 200
+    }
+
+    /** Leaves the history view and restores the previous content. */
+    private fun exitHistory() {
+        if (!historyShowing) return
+        historyShowing = false
+        _binding?.searchChips?.visibility = View.VISIBLE
+        if (suggestArray.isEmpty() && resultArray.isEmpty()) return
+        renderResultsForViewMode()
+        // Raw result lists keep their swipe actions; discovery lists don't.
+        if (suggestArray.isEmpty()) {
+            val itemTouchHelper = ItemTouchHelper(
+                SwipeController(requireContext(), "Search", null)
+            )
+            itemTouchHelper.attachToRecyclerView(_binding?.searchRv)
+            searchItemTouchHelper = itemTouchHelper
+        }
+    }
+
+    /** Re-runs a recorded query: fills the bar, drops the keyboard and
+     *  dispatches the same submit action the bar's IME sends (6). */
+    private fun runQuery(query: String) {
+        val bar = _binding?.searchBar ?: return
+        bar.setText(query)
+        bar.clearFocus() // leaves the history view first
+        (requireContext().getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager)
+            .hideSoftInputFromWindow(bar.windowToken, 0)
+        bar.onEditorAction(6)
     }
 
     /** A tapped raw YouTube/YT Music result (a Song is already resolved) —

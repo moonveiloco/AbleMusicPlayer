@@ -183,6 +183,10 @@ or via the UPI address %2$s</string>
     <string name="menu_similar_tracks">Similar tracks</string>
     <string name="album_not_found">Couldn\'t find this album</string>
 
+    <!-- Search history (recent queries) -->
+    <string name="search_history_title">Recent searches</string>
+    <string name="search_history_remove">Forget this search</string>
+
     <!-- Developer logs -->
     <string name="devlog_category">Developer</string>
     <string name="pref_dev_logs">Developer logs</string>
