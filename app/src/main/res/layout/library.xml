@@ -11,6 +11,16 @@
         android:layout_marginTop="20dp">
 
     <ImageView
+        android:id="@+id/library_rescan"
+        android:layout_width="30dp"
+        android:layout_height="30dp"
+        android:layout_alignParentStart="true"
+        android:layout_centerVertical="true"
+        android:layout_marginStart="20dp"
+        android:src="@drawable/ic_rescan"
+        android:contentDescription="@string/rescan_library" />
+
+    <ImageView
         android:id="@+id/library_view_mode"
         android:layout_width="30dp"
         android:layout_height="30dp"

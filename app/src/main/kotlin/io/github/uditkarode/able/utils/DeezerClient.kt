@@ -245,6 +245,36 @@ object DeezerClient {
         }
     }
 
+    /**
+     * Title of the album the best-matching Deezer track for [title] by
+     * [artist] belongs to (keyless `/search/track`, cached like the other
+     * lookups). The hit must be by the requested artist (normalized, as in
+     * [artistPhoto]) so a same-titled song by someone else can't inject a
+     * foreign album; an unknown/blank artist falls back to the first hit.
+     * Returns "" when nothing matches. Blocking — invoke from a background
+     * dispatcher.
+     */
+    fun trackAlbum(artist: String, title: String): String {
+        if (title.isBlank()) return ""
+        val body = cachedJson(
+            "trackalbum:$artist:$title",
+            "$BASE/search/track?q=${URLEncoder.encode("$artist $title", "UTF-8")}&limit=5"
+        ) ?: return ""
+        return try {
+            val wantedArtist = normKey(artist)
+            JsonParser.parseString(body).asJsonObject.getAsJsonArray("data")
+                .mapNotNull { it.asObjectOrNull() }
+                .firstOrNull { entry ->
+                    artist.isBlank() || wantedArtist.length < 3 ||
+                            normKey(entry.objField("artist")?.stringField("name").orEmpty()) == wantedArtist
+                }
+                ?.objField("album")?.stringField("title").orEmpty()
+        } catch (e: Exception) {
+            Log.e(TAG, "Deezer track-album lookup failed for $artist - $title", e)
+            ""
+        }
+    }
+
     private fun headOk(url: String): Boolean = try {
         http.newCall(Request.Builder().url(url).head().build())
             .execute().use { it.isSuccessful }
