@@ -35,6 +35,7 @@ import com.bumptech.glide.load.engine.DiskCacheStrategy
 import io.github.uditkarode.able.R
 import io.github.uditkarode.able.model.song.Song
 import io.github.uditkarode.able.utils.Constants
+import io.github.uditkarode.able.utils.SongActionMenu
 import io.github.uditkarode.able.utils.ViewMode
 import java.io.File
 
@@ -62,6 +63,10 @@ class LibraryDetailAdapter(
         val current = songList[position]
         holder.songName.text = current.name
         holder.songUploader.text = "Song • " + current.artist
+        holder.rowMore?.visibility = View.VISIBLE
+        holder.rowMore?.setOnClickListener {
+            SongActionMenu.show(holder.getContext(), current)
+        }
 
         holder.songAlbumArt.run {
             File(
@@ -110,6 +115,7 @@ class LibraryDetailAdapter(
         val songName = itemView.findViewById<TextView>(R.id.vid_song)!!
         val songUploader = itemView.findViewById<TextView>(R.id.vid_uploader)!!
         val songAlbumArt = itemView.findViewById<ImageView>(R.id.vid_albart)!!
+        val rowMore: ImageView? = itemView.findViewById(R.id.row_more)
         fun getContext(): Context = itemView.context
     }
 }

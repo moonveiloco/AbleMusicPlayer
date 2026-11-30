@@ -38,6 +38,7 @@ import io.github.uditkarode.able.R
 import io.github.uditkarode.able.model.DownloadableSong
 import io.github.uditkarode.able.utils.ChunkedDownloader
 import io.github.uditkarode.able.utils.Constants
+import io.github.uditkarode.able.utils.DeezerClient
 import io.github.uditkarode.able.utils.Shared
 import com.google.gson.Gson
 import com.google.gson.reflect.TypeToken
@@ -262,10 +263,17 @@ class DownloadService : Service() {
             currentStatus = getString(R.string.saving)
             currentProgress = -1
 
+            // Real album name for the Library's album grouping: Deezer resolves
+            // the album of the best artist-matched track (keyless); without a
+            // hit the song title itself becomes the album — the "single"
+            // presentation, as YouTube Music shows it.
+            val albumName = DeezerClient.trackAlbum(song.artist, song.name).ifBlank { song.name }
+
             var command = "-i " +
                     "\"${tempFile.absolutePath}\" -c copy " +
                     "-metadata title=\"${song.name}\" " +
                     "-metadata artist=\"${song.artist}\" " +
+                    "-metadata album=\"$albumName\" " +
                     "-metadata comment=\"$id\" -y "
 
             val mp3Bitrate = maxOf(bitrate, 128)

@@ -72,12 +72,16 @@ import io.github.uditkarode.able.services.MusicService
 import io.github.uditkarode.able.utils.ApiKeyProvider
 import io.github.uditkarode.able.utils.Constants
 import io.github.uditkarode.able.utils.DeezerClient
+import io.github.uditkarode.able.utils.DiscographySheet
 import io.github.uditkarode.able.utils.LastFmClient
 import io.github.uditkarode.able.utils.LastFmKeyPrompt
+import io.github.uditkarode.able.utils.PlaylistPickerSheet
 import io.github.uditkarode.able.utils.SimilarDiscovery
 import io.github.uditkarode.able.utils.SimilarSource
+import io.github.uditkarode.able.utils.SimilarTracksSheet
 import io.github.uditkarode.able.utils.MusicClientActivity
 import io.github.uditkarode.able.utils.Shared
+import io.github.uditkarode.able.utils.SuggestionActions
 import io.github.uditkarode.able.utils.TrackResolver
 import io.github.uditkarode.able.utils.ViewMode
 import androidx.activity.OnBackPressedCallback
@@ -208,7 +212,7 @@ class Player : MusicClientActivity() {
         binding.playerDownload.setOnClickListener {
             val svc = mService ?: return@setOnClickListener
             val current = svc.getPlayQueue().getOrNull(svc.getCurrentIndex()) ?: return@setOnClickListener
-            enqueueDownload(current)
+            SuggestionActions.enqueueDownload(this, current)
         }
 
         binding.playerSave.setOnClickListener {
@@ -875,53 +879,23 @@ class Player : MusicClientActivity() {
      * Compact bottom sheet for the suggestions: RecyclerView with the global
      * list/grid preference and an inline toggle, instead of the default
      * full-screen MaterialDialog list. Opens collapsed at ~45% of the screen
-     * and can be dragged to full height.
+     * and can be dragged to full height. Presentation lives in
+     * [SimilarTracksSheet], shared with the song-row overflow menu.
      */
     private fun showSimilarSheet(discovery: SimilarDiscovery, artistName: String) {
-        val sheet = BottomSheetDialog(this)
-        val content = layoutInflater.inflate(R.layout.sheet_similar, null)
-        sheet.setContentView(content)
-        sheet.behavior.peekHeight =
-            (resources.displayMetrics.heightPixels * 0.45f).toInt()
-        // The title tells where the suggestions came from: exact/canonicalized
-        // similarity, related artists, the seed artist itself or Deezer radio.
-        content.findViewById<TextView>(R.id.sheet_title).text = when (discovery.source) {
-            SimilarSource.ARTIST_MIX, SimilarSource.DEEZER_RADIO ->
-                getString(R.string.disc_inspired_by, artistName)
-            SimilarSource.ARTIST_TOP ->
-                getString(R.string.disc_more_from, artistName)
-            else -> getString(R.string.disc_similar)
-        }
-        val rv = content.findViewById<RecyclerView>(R.id.sheet_rv)
-        val toggle = content.findViewById<ImageView>(R.id.sheet_view_mode)
-
-        fun render() {
-            toggle.setImageResource(ViewMode.toggleIcon(this))
-            rv.layoutManager = ViewMode.layoutManagerFor(this)
-            rv.adapter = DiscoverResultAdapter(
-                ArrayList<Any>(discovery.tracks),
-                onTrackPressed = { suggestion ->
-                    showTrackActionMenu(suggestion)
-                },
-                onArtistPressed = { artist ->
-                    // Don't stack a second bottom sheet over this one.
-                    sheet.dismiss()
-                    showArtistDiscography(artist.name)
-                }
-            )
-        }
-        render()
-        toggle.setOnClickListener {
-            ViewMode.toggle(this)
-            render()
-        }
-        sheet.show()
+        SimilarTracksSheet.present(
+            this, discovery, artistName,
+            onTrackPressed = { showTrackActionMenu(it) },
+            onArtistPressed = { showArtistDiscography(it.name) }
+        )
     }
 
     /**
      * Artist drill-down for the currently playing song: the same discography
      * experience as the Search tab (albums newest-first, collapsible, then
-     * leftover top tracks as singles), presented as a bottom sheet.
+     * leftover top tracks as singles), presented as a bottom sheet. Loading
+     * and presentation live in [DiscographySheet]; the key gate is kept so
+     * the Player prompt for the API key as before.
      */
     private fun showArtistDiscography(artistName: String) {
         if (artistName.isBlank()) {
@@ -934,63 +908,18 @@ class Player : MusicClientActivity() {
         }
         showLoading()
         launch(Dispatchers.IO) {
-            coroutineScope {
-                // Artist photo (artist.getinfo) runs next to the discography
-                // fetches so it doesn't add latency to the sheet.
-                val imageDeferred = async {
-                    try { LastFmClient.resolveArtistImage(artistName) }
-                    catch (e: Exception) { Log.e("Player", "Artist image failed", e); "" }
+            val discography = DiscographySheet.load(artistName)
+            launch(Dispatchers.Main) {
+                hideLoading()
+                if (discography == null) {
+                    Toast.makeText(this@Player, R.string.disc_no_discography, Toast.LENGTH_SHORT).show()
+                    return@launch
                 }
-                val albums = try { LastFmClient.artistTopAlbums(artistName) }
-                    catch (e: Exception) { Log.e("Player", "Top albums failed", e); emptyList<AlbumSuggestion>() }
-                val loaded = albums.mapNotNull { album ->
-                    try { LastFmClient.albumTracks(artistName, album.name, album.image) }
-                    catch (e: Exception) { Log.e("Player", "Album tracks failed for ${album.name}", e); null }
-                }
-                val albumTrackNames = loaded.flatMap { it.tracks }
-                    .map { it.name.lowercase() }
-                    .toSet()
-                val singles = try { LastFmClient.artistTopTracks(artistName) }
-                    catch (e: Exception) { emptyList<TrackSuggestion>() }
-                    .filter { it.name.lowercase() !in albumTrackNames }
-                // Albums first, newest first; undated albums last (popularity order).
-                val ordered = loaded.sortedWith(
-                    compareByDescending<AlbumSuggestion> { it.year != 0 }
-                        .thenByDescending { it.year }
-                )
-                val artistImage = imageDeferred.await()
-                launch(Dispatchers.Main) {
-                    hideLoading()
-                    if (ordered.isEmpty() && singles.isEmpty()) {
-                        Toast.makeText(this@Player, R.string.disc_no_discography, Toast.LENGTH_SHORT).show()
-                        return@launch
-                    }
-                    showDiscographySheet(artistName, artistImage, ordered, singles)
+                DiscographySheet.present(this@Player, discography) { suggestion ->
+                    showTrackActionMenu(suggestion)
                 }
             }
         }
-    }
-
-    /** Bottom sheet hosting the artist header (photo + name, rendered by
-     *  the adapter) and the discography list; track taps reuse the
-     *  suggestion action menu (play now / add to queue / download). */
-    private fun showDiscographySheet(
-        artistName: String,
-        artistImage: String,
-        albums: List<AlbumSuggestion>,
-        singles: List<TrackSuggestion>
-    ) {
-        val sheet = BottomSheetDialog(this)
-        val content = layoutInflater.inflate(R.layout.sheet_discography, null)
-        sheet.setContentView(content)
-        sheet.behavior.peekHeight =
-            (resources.displayMetrics.heightPixels * 0.55f).toInt()
-        val rv = content.findViewById<RecyclerView>(R.id.sheet_rv)
-        rv.layoutManager = LinearLayoutManager(this)
-        rv.adapter = DiscographyAdapter(artistName, artistImage, albums, singles) { suggestion ->
-            showTrackActionMenu(suggestion)
-        }
-        sheet.show()
     }
 
     /**
@@ -998,163 +927,14 @@ class Player : MusicClientActivity() {
      * listing the playlists with a trailing "+" row that creates a new one
      * on the fly (the only row when no playlist exists yet). Saving stores
      * the song reference (name, artist, link, artwork) — never a download.
+     * Presentation lives in [PlaylistPickerSheet], shared with the song-row
+     * overflow menu.
      */
-    private fun showAddToPlaylistSheet(song: Song) {
-        val sheet = BottomSheetDialog(this)
-        val content = layoutInflater.inflate(R.layout.sheet_add_to_playlist, null)
-        sheet.setContentView(content)
-        sheet.behavior.peekHeight =
-            (resources.displayMetrics.heightPixels * 0.55f).toInt()
-        val rv = content.findViewById<RecyclerView>(R.id.sheet_rv)
-
-        fun render() {
-            rv.layoutManager = LinearLayoutManager(this)
-            rv.adapter = PlaylistPickerAdapter(
-                Shared.getPlaylists(),
-                onPick = { playlist ->
-                    Shared.addToPlaylist(playlist, song, this)
-                    Toast.makeText(
-                        this,
-                        getString(R.string.playlist_added, playlist.name.replace(".json", "")),
-                        Toast.LENGTH_SHORT
-                    ).show()
-                    sheet.dismiss()
-                },
-                onCreate = {
-                    MaterialDialog(this).show {
-                        title(text = this@Player.getString(R.string.playlist_namei))
-                        input(this@Player.getString(R.string.name_s)) { _, charSequence ->
-                            val name = charSequence.toString().trim()
-                            if (name.isBlank()) return@input
-                            // createPlaylist overwrites; only create when new.
-                            if (!Shared.playlistExists("$name.json"))
-                                Shared.createPlaylist(name, this@Player)
-                            Shared.getPlaylists().firstOrNull { it.name == "$name.json" }
-                                ?.let { playlist ->
-                                    Shared.addToPlaylist(playlist, song, this@Player)
-                                    Toast.makeText(
-                                        this@Player,
-                                        getString(R.string.playlist_added, name),
-                                        Toast.LENGTH_SHORT
-                                    ).show()
-                                }
-                            render() // sheet stays open with the updated list
-                        }
-                        getInputLayout().boxBackgroundColor = Color.parseColor("#000000")
-                    }
-                }
-            )
-        }
-        render()
-        sheet.show()
-    }
-
-    /**
-     * Rows of the add-to-playlist sheet: one entry per user playlist, then a
-     * final "+" row to create a new playlist. With no playlists at all, the
-     * "+" row is the only content.
-     */
-    private inner class PlaylistPickerAdapter(
-        private val playlists: List<Playlist>,
-        private val onPick: (Playlist) -> Unit,
-        private val onCreate: () -> Unit
-    ) : RecyclerView.Adapter<RecyclerView.ViewHolder>() {
-
-        private val typePlaylist = 0
-        private val typeCreate = 1
-
-        override fun getItemCount(): Int = playlists.size + 1
-
-        override fun getItemViewType(position: Int): Int =
-            if (position < playlists.size) typePlaylist else typeCreate
-
-        override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): RecyclerView.ViewHolder {
-            val view = layoutInflater.inflate(R.layout.row_playlist_picker, parent, false)
-            return object : RecyclerView.ViewHolder(view) {}
-        }
-
-        override fun onBindViewHolder(holder: RecyclerView.ViewHolder, position: Int) {
-            val creating = getItemViewType(position) == typeCreate
-            holder.itemView.findViewById<ImageView>(R.id.row_icon)
-                .setImageResource(if (creating) R.drawable.ic_add else R.drawable.pl_playlist)
-            holder.itemView.findViewById<TextView>(R.id.row_text).text =
-                if (creating) getString(R.string.crp)
-                else playlists[position].name.replace(".json", "")
-            holder.itemView.setOnClickListener {
-                if (creating) onCreate() else onPick(playlists[position])
-            }
-        }
-    }
+    private fun showAddToPlaylistSheet(song: Song) = PlaylistPickerSheet.show(this, song)
 
     /** Choice menu for a tapped suggestion: play now / add to queue / download. */
-    private fun showTrackActionMenu(suggestion: TrackSuggestion) {
-        MaterialDialog(this).show {
-            title(text = "${suggestion.name} - ${suggestion.artist}")
-            listItems(items = listOf(
-                getString(R.string.disc_play_now),
-                getString(R.string.disc_add_to_queue),
-                getString(R.string.disc_add_to_download)
-            )) { _, index, _ ->
-                when (index) {
-                    0 -> resolveSuggestion(suggestion) { song ->
-                        val svc = mService ?: return@resolveSuggestion
-                        svc.playSongNow(song) // queue-adjacent insert + start playing
-                    }
-                    1 -> resolveSuggestion(suggestion) { song ->
-                        mService?.addToPlayQueue(song) // now notifies queueChanged
-                        Toast.makeText(
-                            this@Player,
-                            getString(R.string.disc_added_to_queue, song.name),
-                            Toast.LENGTH_SHORT
-                        ).show()
-                    }
-                    2 -> resolveSuggestion(suggestion) { song -> enqueueDownload(song) }
-                }
-            }
-        }
-    }
-
-    /** Resolves a suggestion on YouTube Music, then runs the action with the Song. */
-    private fun resolveSuggestion(suggestion: TrackSuggestion, action: (Song) -> Unit) {
-        launch(Dispatchers.IO) {
-            val song = try { TrackResolver.resolve(suggestion) } catch (e: Exception) {
-                Log.e("Player", "Resolution failed for ${suggestion.name}", e); null
-            }
-            launch(Dispatchers.Main) {
-                if (song == null)
-                    Toast.makeText(this@Player, R.string.disc_yt_fail, Toast.LENGTH_SHORT).show()
-                else
-                    action(song)
-            }
-        }
-    }
-
-    /** Adds a resolved song to the DownloadService queue (same flow as MainActivity). */
-    private fun enqueueDownload(song: Song) {
-        if ((song.isLocal && song.filePath.isNotBlank()) ||
-            Shared.isInLibrary(Shared.getIdFromLink(song.youtubeLink))
-        ) {
-            Toast.makeText(this, R.string.dl_already_library, Toast.LENGTH_SHORT).show()
-            return
-        }
-        if (DownloadService.isAlreadyQueued(song.youtubeLink)) {
-            Toast.makeText(this, R.string.disc_dl_already, Toast.LENGTH_SHORT).show()
-            return
-        }
-        val list = ArrayList<String>().apply {
-            add(song.name)
-            add(song.youtubeLink)
-            add(song.artist)
-            add(Shared.upscaleThumbnailUrl(song.ytmThumbnail))
-        }
-        val intent = Intent(this, DownloadService::class.java)
-            .putStringArrayListExtra("song", list)
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O)
-            startForegroundService(intent)
-        else
-            startService(intent)
-        Toast.makeText(this, R.string.disc_dl_added, Toast.LENGTH_SHORT).show()
-    }
+    private fun showTrackActionMenu(suggestion: TrackSuggestion) =
+        SuggestionActions.show(this, suggestion)
 
     override fun spotifyImportChange(starting: Boolean) {}
 

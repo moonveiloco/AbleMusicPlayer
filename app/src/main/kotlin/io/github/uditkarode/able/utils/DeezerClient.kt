@@ -245,6 +245,113 @@ object DeezerClient {
         }
     }
 
+    /**
+     * Title of the album the best-matching Deezer track for [title] by
+     * [artist] belongs to (keyless `/search/track`, cached like the other
+     * lookups). The hit must be by the requested artist (normalized, as in
+     * [artistPhoto]) so a same-titled song by someone else can't inject a
+     * foreign album; an unknown/blank artist falls back to the first hit.
+     * Returns "" when nothing matches. Blocking — invoke from a background
+     * dispatcher.
+     */
+    fun trackAlbum(artist: String, title: String): String {
+        if (title.isBlank()) return ""
+        val body = cachedJson(
+            "trackalbum:$artist:$title",
+            "$BASE/search/track?q=${URLEncoder.encode("$artist $title", "UTF-8")}&limit=5"
+        ) ?: return ""
+        return try {
+            val wantedArtist = normKey(artist)
+            JsonParser.parseString(body).asJsonObject.getAsJsonArray("data")
+                .mapNotNull { it.asObjectOrNull() }
+                .firstOrNull { entry ->
+                    artist.isBlank() || wantedArtist.length < 3 ||
+                            normKey(entry.objField("artist")?.stringField("name").orEmpty()) == wantedArtist
+                }
+                ?.objField("album")?.stringField("title").orEmpty()
+        } catch (e: Exception) {
+            Log.e(TAG, "Deezer track-album lookup failed for $artist - $title", e)
+            ""
+        }
+    }
+
+    /**
+     * An album located for a track: Deezer id + metadata + full tracklist.
+     */
+    data class AlbumDetail(
+        val id: Long,
+        val title: String,
+        val artist: String,
+        val cover: String,
+        val tracks: List<TrackSuggestion>
+    )
+
+    /**
+     * The album the best-matching Deezer track for [title] by [artist]
+     * belongs to, with its full tracklist (keyless; the same artist-match
+     * rule as [trackAlbum] applies so a same-titled song by someone else
+     * can't inject a foreign album; an unknown/blank artist falls back to
+     * the first hit). Returns null when Deezer has no match or the
+     * tracklist can't be fetched. Blocking — invoke from a background
+     * dispatcher.
+     */
+    fun albumForTrack(artist: String, title: String): AlbumDetail? {
+        if (title.isBlank()) return null
+        val body = cachedJson(
+            "albumoftrack:$artist:$title",
+            "$BASE/search/track?q=${URLEncoder.encode("$artist $title", "UTF-8")}&limit=5"
+        ) ?: return null
+        return try {
+            val wantedArtist = normKey(artist)
+            val albumId = JsonParser.parseString(body).asJsonObject.getAsJsonArray("data")
+                .mapNotNull { it.asObjectOrNull() }
+                .firstOrNull { entry ->
+                    artist.isBlank() || wantedArtist.length < 3 ||
+                            normKey(entry.objField("artist")?.stringField("name").orEmpty()) == wantedArtist
+                }
+                ?.objField("album")?.get("id")?.takeIf { it.isJsonPrimitive }?.asLong
+                ?: return null
+            albumDetail(albumId)
+        } catch (e: Exception) {
+            Log.e(TAG, "Deezer album-of-track lookup failed for $artist - $title", e)
+            null
+        }
+    }
+
+    /** Metadata + full tracklist of one Deezer album id. Blocking. */
+    private fun albumDetail(albumId: Long): AlbumDetail? {
+        val meta = cachedJson("album:$albumId", "$BASE/album/$albumId") ?: return null
+        // The album endpoint embeds only the first tracks — fetch the whole
+        // list separately so long tracklists aren't cut at 10.
+        val listBody = cachedJson(
+            "albumtracks:$albumId", "$BASE/album/$albumId/tracks?limit=100"
+        ) ?: return null
+        return try {
+            val obj = JsonParser.parseString(meta).asJsonObject
+            val title = obj.stringField("title") ?: return null
+            val artist = obj.objField("artist")?.stringField("name").orEmpty()
+            val cover = obj.stringField("cover_xl")
+                ?: obj.stringField("cover_big")
+                ?: obj.stringField("cover_medium") ?: ""
+            val tracks = JsonParser.parseString(listBody).asJsonObject.getAsJsonArray("data")
+                .mapNotNull { it.asObjectOrNull() }
+                .mapNotNull { entry ->
+                    val trackTitle = entry.stringField("title") ?: return@mapNotNull null
+                    if (trackTitle.isBlank()) return@mapNotNull null
+                    TrackSuggestion(
+                        name = trackTitle,
+                        artist = entry.objField("artist")?.stringField("name").orEmpty()
+                            .ifBlank { artist },
+                        image = cover
+                    )
+                }
+            if (tracks.isEmpty()) null else AlbumDetail(albumId, title, artist, cover, tracks)
+        } catch (e: Exception) {
+            Log.e(TAG, "Deezer album parse failed for id $albumId", e)
+            null
+        }
+    }
+
     private fun headOk(url: String): Boolean = try {
         http.newCall(Request.Builder().url(url).head().build())
             .execute().use { it.isSuccessful }

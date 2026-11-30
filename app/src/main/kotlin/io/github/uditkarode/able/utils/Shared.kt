@@ -797,6 +797,69 @@ object Shared {
     }
 
     /**
+     * Normalizes an artist/album string for grouping: trims whitespace and
+     * collapses MediaStore's `<unknown>` literal (with or without angle
+     * brackets, case-insensitive) to "". Grouping keys and the Library
+     * detail filters must both go through this so they can never disagree.
+     */
+    fun metaKey(raw: String): String {
+        val trimmed = raw.trim()
+        if (trimmed.isBlank()) return ""
+        val lowered = trimmed.lowercase(Locale.getDefault())
+        return if (lowered == "<unknown>" || lowered == "unknown") "" else trimmed
+    }
+
+    /**
+     * Repairs the metadata of the songs in the Able library folder: files
+     * whose ALBUM tag is blank (or `<unknown>`) get the album of the best
+     * Deezer-matched track written into them — keyless online resolution,
+     * falling back to the song title ("single", as YouTube Music presents
+     * them) when Deezer has no match. Only files inside [Constants.ableSongDir]
+     * are touched: device songs outside it are not writable under scoped
+     * storage. MediaStore is re-notified for every modified file and the
+     * call blocks until the scans complete, so the caller can reload
+     * immediately without stale columns.
+     *
+     * @return the number of files whose album tag was (re)written.
+     */
+    fun rescanLibrary(context: Context): Int {
+        val dir = Constants.ableSongDir
+        if (!dir.exists()) return 0
+        var updated = 0
+        val touched = mutableListOf<String>()
+        for (f in dir.listFiles() ?: arrayOf()) {
+            if (f.isDirectory || f.extension != "mp3" || f.name.contains(".tmp")) continue
+            try {
+                val audio = AudioFileIO.read(f)
+                val tag = audio.tagOrCreateDefault
+                val title = tag.getFirst(FieldKey.TITLE)?.trim().orEmpty()
+                    .ifBlank { f.nameWithoutExtension }
+                val artist = tag.getFirst(FieldKey.ARTIST)?.trim().orEmpty()
+                val album = DeezerClient.trackAlbum(artist, title).ifBlank { title }
+                if (metaKey(album).isBlank()) continue
+                tag.setField(FieldKey.ALBUM, album)
+                audio.commit()
+                updated++
+                touched.add(f.absolutePath)
+                Log.d("ABLE>", "Rescan: album '$album' written to ${f.name}")
+            } catch (e: Exception) {
+                Log.e("ABLE>", "Rescan failed for ${f.name}: $e")
+            }
+        }
+        if (touched.isNotEmpty()) {
+            val remaining = java.util.concurrent.atomic.AtomicInteger(touched.size)
+            val latch = java.util.concurrent.CountDownLatch(1)
+            MediaScannerConnection.scanFile(
+                context, touched.toTypedArray(), null
+            ) { _, _ ->
+                if (remaining.decrementAndGet() <= 0) latch.countDown()
+            }
+            latch.await(15, java.util.concurrent.TimeUnit.SECONDS)
+        }
+        return updated
+    }
+
+    /**
      * @param name the name of the new playlist.
      * @param context a valid Context object.
      */

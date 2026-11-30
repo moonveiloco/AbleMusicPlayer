@@ -53,6 +53,7 @@ import io.github.uditkarode.able.model.song.Song
 import io.github.uditkarode.able.services.MusicService
 import io.github.uditkarode.able.utils.ApiKeyProvider
 import io.github.uditkarode.able.utils.CatalogSearch
+import io.github.uditkarode.able.utils.DiscographySheet
 import io.github.uditkarode.able.utils.LastFmClient
 import io.github.uditkarode.able.utils.LastFmKeyPrompt
 import io.github.uditkarode.able.utils.Shared
@@ -91,6 +92,15 @@ class Search : Fragment(), CoroutineScope {
 
         /** Last.fm suggestions (TrackSuggestion / ArtistSuggestion) shown in Discover mode. */
         val suggestArray = ArrayList<Any>()
+
+        /** Query text of the last search; restored together with the results
+         *  when the activity view is recreated (rotation, theme change...). */
+        var lastQuery = ""
+
+        /** YouTube Music vs YouTube source resolved for the last search:
+         *  the hybrid YT rows and a restored raw list must render with the
+         *  source the query was made with, not the current preference. */
+        var lastUseYtMusic = true
     }
 
     interface SongCallback {
@@ -102,11 +112,6 @@ class Search : Fragment(), CoroutineScope {
 
     /** Active swipe controller for YT/YTM results; detached for discovery lists. */
     private var searchItemTouchHelper: ItemTouchHelper? = null
-
-    /** Source (YT Music vs YouTube) resolved for the current Discover search;
-     *  the hybrid list and its view-mode re-renders must stay consistent even
-     *  if the preference changes while the results are on screen. */
-    private var hybridYtMusic = true
 
     /** True while the artist discography drill-down is on screen. */
     private var inDrillDown = false
@@ -222,8 +227,16 @@ class Search : Fragment(), CoroutineScope {
         }
         _binding!!.loadingView.enableMergePathsForKitKatAndAbove(true)
         _binding!!.loadingView.progress = 0.3080229f
+        if (lastQuery.isNotEmpty())
+            _binding!!.searchBar.setText(lastQuery)
         getItems(view.findViewById(R.id.search_bar), view.findViewById(R.id.search_rv))
-        setupDiscoveryChips()
+        // The activity view can be recreated without the process dying
+        // (rotation, theme change, split-screen): the static result arrays
+        // survive, so the last list is re-rendered instead of leaving an
+        // empty tab. This also gates the chips auto-load below, which would
+        // otherwise overwrite restored raw results with Last.fm top tracks.
+        val restored = restoreLastResults()
+        setupDiscoveryChips(autoLoad = !restored)
 
         // System back: during the artist drill-down it returns to the previous
         // list instead of leaving the app.
@@ -249,10 +262,7 @@ class Search : Fragment(), CoroutineScope {
     private fun renderResultsForViewMode() {
         val rv = _binding?.searchRv ?: return
         if (rv.visibility != View.VISIBLE) return
-        val ctx = requireContext()
-        rv.layoutManager = ViewMode.layoutManagerFor(ctx)
-        val useYtMusic = PreferenceManager.getDefaultSharedPreferences(ctx)
-            .getString("source_key", "Youtube Music") == "Youtube Music"
+        rv.layoutManager = ViewMode.layoutManagerFor(requireContext())
         when {
             suggestArray.isNotEmpty() && resultArray.isNotEmpty() ->
                 // Hybrid Discover results: canonical catalog matches lead,
@@ -260,7 +270,7 @@ class Search : Fragment(), CoroutineScope {
                 rv.adapter = ConcatAdapter(discoverAdapter(), ytAdapter())
             suggestArray.isNotEmpty() ->
                 rv.adapter = discoverAdapter()
-            resultArray.isNotEmpty() && useYtMusic ->
+            resultArray.isNotEmpty() && lastUseYtMusic ->
                 rv.adapter = YtmResultAdapter(
                     resultArray, WeakReference(this@Search),
                     sp.getString("mode", "Discover") ?: "Discover"
@@ -268,6 +278,45 @@ class Search : Fragment(), CoroutineScope {
             resultArray.isNotEmpty() ->
                 rv.adapter = YtResultAdapter(resultArray, WeakReference(this@Search))
         }
+    }
+
+    /**
+     * Re-renders the last result list after the activity view was recreated
+     * (rotation, theme change, split-screen): the static arrays survive the
+     * recreation, only the views don't. Returns whether anything was
+     * restored.
+     */
+    private fun restoreLastResults(): Boolean {
+        val rv = _binding?.searchRv ?: return false
+        if (suggestArray.isEmpty() && resultArray.isEmpty()) return false
+        when {
+            suggestArray.isNotEmpty() && resultArray.isNotEmpty() ->
+                // Hybrid Discover results: canonical catalog matches lead,
+                // raw YouTube rows follow.
+                rv.adapter = ConcatAdapter(discoverAdapter(), ytAdapter())
+            suggestArray.isNotEmpty() ->
+                rv.adapter = discoverAdapter()
+            resultArray.isNotEmpty() && lastUseYtMusic ->
+                rv.adapter = YtmResultAdapter(
+                    resultArray, WeakReference(this@Search),
+                    sp.getString("mode", "Discover") ?: "Discover"
+                )
+            resultArray.isNotEmpty() ->
+                rv.adapter = YtResultAdapter(resultArray, WeakReference(this@Search))
+        }
+        // Raw result lists keep their swipe actions; discovery lists don't.
+        if (suggestArray.isEmpty()) {
+            val itemTouchHelper = ItemTouchHelper(
+                SwipeController(requireContext(), "Search", null)
+            )
+            itemTouchHelper.attachToRecyclerView(rv)
+            searchItemTouchHelper = itemTouchHelper
+        }
+        rv.layoutManager = ViewMode.layoutManagerFor(requireContext())
+        rv.alpha = 0f
+        rv.visibility = View.VISIBLE
+        rv.animate().alpha(1f).duration = 200
+        return true
     }
 
     /** Suggestions adapter with the standard Discover tap handlers. */
@@ -282,7 +331,7 @@ class Search : Fragment(), CoroutineScope {
      *  (YT Music vs YouTube) is the one resolved for the query, not the
      *  current preference. */
     private fun ytAdapter(): RecyclerView.Adapter<*> =
-        if (hybridYtMusic)
+        if (lastUseYtMusic)
             YtmResultAdapter(resultArray, WeakReference(this@Search), "Discover")
         else
             YtResultAdapter(resultArray, WeakReference(this@Search))
@@ -290,15 +339,16 @@ class Search : Fragment(), CoroutineScope {
     // region discovery chips (always visible, below the search bar)
 
     /** Global Last.fm sources shown as chips: only user-independent ones. */
-    private fun setupDiscoveryChips() {
+    private fun setupDiscoveryChips(autoLoad: Boolean = true) {
         val container = _binding!!.searchChips
         addChip(container, R.string.disc_top_tracks) { loadDiscoverTracks { LastFmClient.topTracks() } }
         addChip(container, R.string.disc_top_artists) { loadDiscoverArtists { LastFmClient.topArtists() } }
         addChip(container, R.string.disc_genres) { pickDiscoverGenre() }
         // Preload the first source so the tab isn't empty (cached for 30 min),
         // but only when discovery is usable — the auto-click would otherwise
-        // pop the API-key prompt on every app start.
-        if (suggestArray.isEmpty() && ApiKeyProvider.hasLastFmKey)
+        // pop the API-key prompt on every app start. Skipped when a restored
+        // result list is already on screen.
+        if (autoLoad && suggestArray.isEmpty() && ApiKeyProvider.hasLastFmKey)
             container.getChildAt(0).performClick()
     }
 
@@ -496,51 +546,9 @@ class Search : Fragment(), CoroutineScope {
     /**
      * The artist's YouTube Music albums and singles as a discography
      * (drill-down fallback when Last.fm doesn't know the artist or no key is
-     * configured): a MUSIC_ALBUMS search, then parallel track enumeration of
-     * the first 8 playlists so the cards expand inline like the Last.fm ones.
-     * Blocking — invoke from a background dispatcher.
+     * configured) lives in [DiscographySheet.ytDiscography] so the same
+     * fallback backs the Player's discography sheet and the song-row menu.
      */
-    private suspend fun ytDiscography(artist: String): List<AlbumSuggestion> = try {
-        val extractor = YouTube.getSearchExtractor(
-            artist, singletonList(YoutubeSearchQueryHandlerFactory.MUSIC_ALBUMS), ""
-        )
-        extractor.fetchPage()
-        val albums = extractor.initialPage.items.mapNotNull { it as? PlaylistInfoItem }.take(8)
-        coroutineScope {
-            albums.map { item ->
-                async {
-                    val tracks = try { playlistTracks(item.url) }
-                        catch (e: Exception) {
-                            Log.e(TAG, "Playlist tracks failed for ${item.name}", e)
-                            emptyList<TrackSuggestion>()
-                        }
-                    AlbumSuggestion(
-                        name = item.name,
-                        artist = artist,
-                        image = Shared.getBestThumbnail(item.thumbnails, item.url),
-                        tracks = tracks
-                    )
-                }
-            }.awaitAll()
-        }
-    } catch (e: Exception) {
-        Log.e(TAG, "YT discography failed", e)
-        emptyList()
-    }
-
-    /** Track list of one YouTube playlist (playlist contents are videos). */
-    private fun playlistTracks(url: String): List<TrackSuggestion> {
-        val extractor = YouTube.getPlaylistExtractor(url)
-        extractor.fetchPage()
-        return extractor.initialPage.items.mapNotNull { it as? StreamInfoItem }
-            .map { ex ->
-                TrackSuggestion(
-                    name = ex.name,
-                    artist = ex.uploaderName ?: "",
-                    image = Shared.getBestThumbnail(ex.thumbnails, ex.url)
-                )
-            }
-    }
 
     // endregion
     private fun getItems(searchBar: EditText, searchRv: RecyclerView) {
@@ -555,6 +563,7 @@ class Search : Fragment(), CoroutineScope {
                         searchRv.visibility = View.GONE
                     }
                     val text = searchBar.text
+                    lastQuery = text.toString()
                     if (_binding!!.loadingView.visibility == View.GONE) {
                         _binding!!.loadingView.alpha = 0f
                         _binding!!.loadingView.visibility = View.VISIBLE
@@ -581,6 +590,9 @@ class Search : Fragment(), CoroutineScope {
                             else -> (PreferenceManager.getDefaultSharedPreferences(requireContext())
                                 .getString("source_key", "Youtube Music") == "Youtube Music")
                         }
+                        // Remembered in the companion so a restored raw list
+                        // (and the hybrid YT rows) render with the same source.
+                        lastUseYtMusic = useYtMusic
 
                         val discoverMode = sp.getString("mode", "Discover") == "Discover"
                         // NewPipe items are platform-typed Java objects: any
@@ -638,7 +650,6 @@ class Search : Fragment(), CoroutineScope {
                                     knownArtists.add(normKey(card.name))
                                     suggestArray.add(card)
                                 }
-                                hybridYtMusic = useYtMusic
                                 Log.i(
                                     "ABLE>",
                                     "discover '$query': ${catalog.artists.size} artists," +
@@ -893,7 +904,8 @@ class Search : Fragment(), CoroutineScope {
                 }
                 // Tier 2: the artist's YouTube Music albums+singles playlists —
                 // works keyless and for artists Last.fm doesn't know.
-                if (albums.isEmpty() && singles.isEmpty()) albums = ytDiscography(artist.name)
+                if (albums.isEmpty() && singles.isEmpty())
+                    albums = DiscographySheet.ytDiscography(artist.name)
                 val artistImage = imageDeferred.await()
                 Log.i(
                     "ABLE>",

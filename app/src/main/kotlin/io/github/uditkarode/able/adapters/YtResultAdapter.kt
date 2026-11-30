@@ -28,6 +28,7 @@ import androidx.recyclerview.widget.RecyclerView
 import io.github.uditkarode.able.R
 import io.github.uditkarode.able.fragments.Search
 import io.github.uditkarode.able.model.song.Song
+import io.github.uditkarode.able.utils.SongActionMenu
 import io.github.uditkarode.able.utils.ViewMode
 import java.lang.ref.WeakReference
 
@@ -68,6 +69,10 @@ class YtResultAdapter(
 
         holder.titleTxt.isSelected = true
         holder.uploaderTxt.isSelected = true
+        holder.rowMore?.visibility = View.VISIBLE
+        holder.rowMore?.setOnClickListener {
+            SongActionMenu.show(holder.itemView.context, current)
+        }
         holder.itemView.setOnClickListener {
             wr.get()?.onResultPressed(songList[position])
         }
@@ -85,6 +90,7 @@ class YtResultAdapter(
         val vidChannel = itemView.findViewById<TextView>(R.id.vid_uploader)!!
         val titleTxt = itemView.findViewById<TextView>(R.id.title_txt)!!
         val uploaderTxt = itemView.findViewById<TextView>(R.id.uploader_txt)!!
+        val rowMore: android.widget.ImageView? = itemView.findViewById(R.id.row_more)
     }
 }
 

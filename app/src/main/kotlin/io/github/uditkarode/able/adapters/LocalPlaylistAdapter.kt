@@ -36,6 +36,7 @@ import io.github.uditkarode.able.R
 import io.github.uditkarode.able.activities.LocalPlaylist
 import io.github.uditkarode.able.model.song.Song
 import io.github.uditkarode.able.utils.Constants
+import io.github.uditkarode.able.utils.SongActionMenu
 import io.github.uditkarode.able.utils.ViewMode
 import java.io.File
 import java.lang.ref.WeakReference
@@ -62,6 +63,10 @@ class LocalPlaylistAdapter(
         val current = songList[position]
         holder.songName.text = current.name
         holder.songUploader.text = "Song • " + current.artist
+        holder.rowMore?.visibility = View.VISIBLE
+        holder.rowMore?.setOnClickListener {
+            SongActionMenu.show(holder.getContext(), current)
+        }
 
         holder.songAlbumArt.run {
             File(
@@ -116,6 +121,7 @@ class LocalPlaylistAdapter(
         val songName = itemView.findViewById<TextView>(R.id.vid_song)!!
         val songUploader = itemView.findViewById<TextView>(R.id.vid_uploader)!!
         val songAlbumArt = itemView.findViewById<ImageView>(R.id.vid_albart)!!
+        val rowMore: ImageView? = itemView.findViewById(R.id.row_more)
 
         fun getContext(): Context = itemView.context
     }

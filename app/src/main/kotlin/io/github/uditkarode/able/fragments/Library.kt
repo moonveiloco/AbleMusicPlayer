@@ -23,6 +23,7 @@ import android.os.Bundle
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
+import android.widget.Toast
 import androidx.fragment.app.Fragment
 import io.github.uditkarode.able.R
 import io.github.uditkarode.able.activities.LibraryDetail
@@ -52,6 +53,7 @@ class Library : Fragment(), CoroutineScope {
     private var mode: Mode = Mode.ARTISTS
     private var allSongs: List<Song> = emptyList()
     private var lastGroups: List<LibraryGroupAdapter.Group> = emptyList()
+    private var rescanning = false
     private lateinit var adapter: LibraryGroupAdapter
 
     private enum class Mode { ARTISTS, ALBUMS }
@@ -66,7 +68,7 @@ class Library : Fragment(), CoroutineScope {
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
         super.onViewCreated(view, savedInstanceState)
 
-        adapter = LibraryGroupAdapter(emptyList()) { group ->
+        adapter = LibraryGroupAdapter(emptyList(), true) { group ->
             openDetail(group.label)
         }
         binding.libraryRv.adapter = adapter
@@ -75,6 +77,11 @@ class Library : Fragment(), CoroutineScope {
         binding.libraryViewMode.setOnClickListener {
             ViewMode.toggle(requireContext())
             applyViewMode()
+        }
+
+        binding.libraryRescan.setOnClickListener {
+            if (rescanning) return@setOnClickListener
+            startRescan()
         }
 
         binding.libraryToggle.check(R.id.library_btn_artists)
@@ -128,7 +135,7 @@ class Library : Fragment(), CoroutineScope {
             ViewMode.toggleIcon(requireContext())
         )
         binding.libraryRv.layoutManager = ViewMode.layoutManagerFor(requireContext())
-        adapter = LibraryGroupAdapter(lastGroups) { group ->
+        adapter = LibraryGroupAdapter(lastGroups, mode == Mode.ARTISTS) { group ->
             openDetail(group.label)
         }
         binding.libraryRv.adapter = adapter
@@ -137,18 +144,12 @@ class Library : Fragment(), CoroutineScope {
 
     private fun refresh() {
         if (_binding == null) return
-        val groups: List<LibraryGroupAdapter.Group> = when (mode) {
-            Mode.ARTISTS -> allSongs
-                .groupBy { it.artist.ifBlank { "Unknown" } }
-                .map { (k, v) -> LibraryGroupAdapter.Group(k, v.size) }
-                .sortedBy { it.label.uppercase(Locale.getDefault()) }
-            Mode.ALBUMS -> allSongs
-                .groupBy { it.album.ifBlank { "Unknown" } }
-                .map { (k, v) -> LibraryGroupAdapter.Group(k, v.size) }
-                .sortedBy { it.label.uppercase(Locale.getDefault()) }
-        }
+        val groups = allSongs
+            .groupBy { groupKey(it, mode) }
+            .map { (k, v) -> LibraryGroupAdapter.Group(k, v) }
+            .sortedBy { it.label.uppercase(Locale.getDefault()) }
         lastGroups = groups
-        adapter.update(groups)
+        adapter.update(groups, mode == Mode.ARTISTS)
 
         val emptyMsgRes = if (mode == Mode.ALBUMS) R.string.no_albums else R.string.no_artists
         binding.libraryEmptyState.text = getString(emptyMsgRes)
@@ -157,15 +158,50 @@ class Library : Fragment(), CoroutineScope {
         binding.libraryRv.visibility = if (isEmpty) View.GONE else View.VISIBLE
     }
 
+    /**
+     * Grouping key of a song in [mode]: MediaStore's `<unknown>` literals
+     * normalize to blank (via [Shared.metaKey]); a song without a real
+     * album groups under its own title — the "single" presentation, as
+     * YouTube Music shows downloads. [openDetail] filters with this very
+     * key, so a group can never open the wrong detail list.
+     */
+    private fun groupKey(song: Song, mode: Mode): String = when (mode) {
+        Mode.ARTISTS -> Shared.metaKey(song.artist).ifBlank { "Unknown" }
+        Mode.ALBUMS -> Shared.metaKey(song.album).ifBlank { song.name.trim().ifBlank { "Unknown" } }
+    }
+
     private fun openDetail(label: String) {
-        val filter = when (mode) {
-            Mode.ARTISTS -> { s: Song -> s.artist.ifBlank { "Unknown" } == label }
-            Mode.ALBUMS -> { s: Song -> s.album.ifBlank { "Unknown" } == label }
-        }
-        val filtered = ArrayList(allSongs.filter(filter))
+        val filtered = ArrayList(allSongs.filter { groupKey(it, mode) == label })
         LibraryDetail.pendingSongs = filtered
         val intent = Intent(requireContext(), LibraryDetail::class.java)
             .putExtra("title", label)
         startActivity(intent)
+    }
+
+    /**
+     * Repairs the album metadata of the library files (blank/`<unknown>`
+     * tags get the Deezer-resolved album written into them, see
+     * [Shared.rescanLibrary]), then reloads the list so the new grouping
+     * shows up immediately. The button stays disabled while it runs.
+     */
+    private fun startRescan() {
+        val ctx = context ?: return
+        rescanning = true
+        binding.libraryRescan.isEnabled = false
+        binding.libraryRescan.alpha = 0.4f
+        Toast.makeText(ctx, R.string.rescan_started, Toast.LENGTH_SHORT).show()
+        launch(Dispatchers.IO) {
+            val updated = Shared.rescanLibrary(ctx)
+            launch(Dispatchers.Main) {
+                rescanning = false
+                val binding = _binding ?: return@launch
+                binding.libraryRescan.isEnabled = true
+                binding.libraryRescan.alpha = 1f
+                val msg = if (updated == 0) ctx.getString(R.string.rescan_none)
+                else ctx.resources.getQuantityString(R.plurals.rescan_done, updated, updated)
+                Toast.makeText(ctx, msg, Toast.LENGTH_SHORT).show()
+                loadSongs()
+            }
+        }
     }
 }
